@@ -1,0 +1,321 @@
+ <!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HJ GPT Trading • Demo</title>
+
+<style>
+body{
+background:#081323;
+color:#e2e8f0;
+font:16px system-ui;
+margin:20px
+}
+main{max-width:760px;margin:auto}
+h1{color:#38bdf8}
+table{
+width:100%;
+border-collapse:collapse;
+direction:ltr
+}
+td,th{
+padding:10px 4px;
+border-bottom:1px solid #334155;
+text-align:center
+}
+button{
+padding:12px;
+background:#2563eb;
+color:white;
+border:0;
+border-radius:8px
+}
+small{color:#94a3b8}
+.BUY{color:#4ade80}
+.SELL{color:#fb7185}
+</style>
+
+<main>
+<h1>HJ GPT Trading</h1>
+<p>DEMO — OTC MARKET</p>
+
+<button id="start">بدء الاختبار</button>
+<button id="stop">إيقاف</button>
+
+<p id="status">متوقف</p>
+
+<table>
+<thead>
+<tr>
+<th>Pair</th>
+<th>Price</th>
+<th>Bars</th>
+<th>Signal</th>
+<th>W/L/T</th>
+</tr>
+</thead>
+<tbody id="rows"></tbody>
+</table>
+
+<p>
+<small>
+شموع تقريبية من عينات الأسعار.
+يلزم 60 دقيقة متصلة على الأقل.
+الاختبار تجريبي ولا ينفذ صفقات حقيقية.
+</small>
+</p>
+</main>
+
+<script>
+const pairs=[
+'EURUSD_otc',
+'GBPUSD_otc',
+'USDJPY_otc',
+'AUDUSD_otc',
+'USDCAD_otc'
+];
+
+function ema(a,n){
+return a.reduce(
+(v,x)=>v+(x-v)*2/(n+1),a[0]
+)
+}
+
+function signal(a){
+if(a.length<60)return 'WAIT';
+
+let d=a.slice(1).map((x,i)=>x-a[i]),
+g=d.slice(0,14).reduce(
+(s,x)=>s+Math.max(x,0),0
+)/14,
+l=d.slice(0,14).reduce(
+(s,x)=>s+Math.max(-x,0),0
+)/14;
+
+for(const x of d.slice(14)){
+g=(13*g+Math.max(x,0))/14;
+l=(13*l+Math.max(-x,0))/14
+}
+
+let r=l?100-100/(1+g/l):g?100:50;
+let f=ema(a,9),z=ema(a,21);
+
+let m=a.map((_,i)=>
+ema(a.slice(0,i+1),12)-
+ema(a.slice(0,i+1),26)
+);
+
+let h=ema(m,9);
+
+return f>z&&m.at(-1)>h&&r>50&&r<70
+?'BUY':
+f<z&&m.at(-1)<h&&r<50&&r>30
+?'SELL':'WAIT'
+}
+
+function state(){
+return {
+bars:[],
+bar:null,
+last:0,
+price:null,
+dir:'WAIT',
+w:0,l:0,t:0
+}
+}
+
+function invalidate(s){
+s.bars=[];
+s.bar=null;
+s.last=0;
+s.price=null;
+s.dir='WAIT'
+}
+
+function ingest(s,p,ts,now){
+
+if(!Number.isFinite(p)||p<=0||
+!Number.isFinite(ts)||
+now-ts>15||ts-now>5){
+invalidate(s);
+return
+}
+
+if(ts<s.last){
+invalidate(s);
+return
+}
+
+if(ts===s.last)return;
+
+if(s.last&&ts-s.last>15)
+invalidate(s);
+
+s.last=ts;
+s.price=p;
+
+let m=Math.floor(ts/60);
+
+if(!s.bar){
+s.bar={
+m,o:p,c:p,first:ts,last:ts,
+dir:'WAIT'
+};
+return
+}
+
+let b=s.bar;
+
+if(m===b.m){
+b.c=p;
+b.last=ts;
+return
+}
+
+if(m!==b.m+1||
+b.first-b.m*60>10||
+(b.m+1)*60-b.last>10){
+
+invalidate(s);
+s.last=ts;
+s.price=p;
+s.bar={
+m,o:p,c:p,first:ts,last:ts,
+dir:'WAIT'
+};
+return
+}
+
+if(b.dir!=='WAIT'){
+if(b.c===b.o)s.t++;
+else if((b.c>b.o)===(b.dir==='BUY'))
+s.w++;
+else s.l++
+}
+
+s.bars.push(b.c);
+s.bars=s.bars.slice(-120);
+
+s.dir=ts-m*60<=10?
+signal(s.bars):'WAIT';
+
+s.bar={
+m,o:p,c:p,
+first:ts,last:ts,
+dir:s.dir
+}
+}
+
+if(typeof module!=='undefined')
+module.exports={state,ingest,signal};
+
+if(typeof document!=='undefined'){
+
+const states=Object.fromEntries(
+pairs.map(p=>[p,state()])
+);
+
+let active=false,generation=0;
+
+const status=document.querySelector('#status');
+
+function render(){
+
+document.querySelector('#rows').replaceChildren(
+...pairs.map(p=>{
+
+let s=states[p],
+tr=document.createElement('tr');
+
+for(let v of [
+p.replace('_otc',''),
+s.price??'—',
+s.bars.length,
+s.dir,
+`${s.w}/${s.l}/${s.t}`
+]){
+
+let td=document.createElement('td');
+td.textContent=v;
+
+if(v==='BUY'||v==='SELL')
+td.className=v;
+
+tr.append(td)
+}
+
+return tr
+})
+)
+}
+
+render();
+
+async function poll(gen){
+
+if(!active||gen!==generation)return;
+
+try{
+
+let r=await fetch('/api/prices',{
+cache:'no-store',
+signal:AbortSignal.timeout(15000)
+});
+
+if(!r.ok)throw Error();
+
+let d=await r.json();
+
+if(!active||gen!==generation)return;
+
+if(d.status!=='CONNECTED')throw Error();
+
+let now=Date.now()/1000;
+
+for(let p of pairs){
+let x=d.prices?.[p];
+ingest(
+states[p],
+x?.price,
+x?.received_at,
+now
+)
+}
+
+status.textContent='CONNECTED — DEMO'
+
+}catch(e){
+
+if(gen!==generation)return;
+
+for(let s of Object.values(states))
+invalidate(s);
+
+status.textContent='OFFLINE / WAIT'
+}
+
+render();
+
+if(active&&gen===generation)
+setTimeout(()=>poll(gen),5000)
+}
+
+document.querySelector('#start').onclick=()=>{
+if(active)return;
+active=true;
+poll(++generation)
+};
+
+document.querySelector('#stop').onclick=()=>{
+active=false;
+generation++;
+
+for(let s of Object.values(states))
+invalidate(s);
+
+status.textContent='متوقف';
+render()
+};
+}
+</script>
+</html>
